@@ -46,7 +46,7 @@ internal class GameView(context: Context) : View(context) {
         buttons.clear()
         val labels = listOf("MANNEQUIN", "CRATE", "BALL", "PLATFORM", "CLEAR")
         val gap = dp(7f)
-        val height = dp(42f)
+        val buttonHeight = dp(42f)
         val top = dp(12f)
         var left = dp(12f)
         val widths = listOf(112f, 72f, 66f, 98f, 66f).map { dp(it) }
@@ -59,7 +59,7 @@ internal class GameView(context: Context) : View(context) {
         )
         for (i in labels.indices) {
             val right = min(w - dp(8f), left + widths[i])
-            buttons += UiButton(labels[i], RectF(left, top, right, top + height), actions[i])
+            buttons += UiButton(labels[i], RectF(left, top, right, top + buttonHeight), actions[i])
             left = right + gap
         }
     }

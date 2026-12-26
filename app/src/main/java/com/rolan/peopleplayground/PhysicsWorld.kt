@@ -10,7 +10,9 @@ internal class PhysicsParticle(
     val radius: Float,
     var oldX: Float = x,
     var oldY: Float = y,
-    val weight: Float = 1f
+    val weight: Float = 1f,
+    val restitution: Float = 0.16f,
+    val horizontalRetention: Float = 0.82f
 )
 
 internal data class DistanceConstraint(
@@ -110,7 +112,9 @@ internal class PhysicsWorld {
             x.coerceIn(radius, max(radius, worldWidth - radius)),
             y,
             radius,
-            weight = 1.65f
+            weight = 0.58f,
+            restitution = 0.42f,
+            horizontalRetention = 0.97f
         )
         particles += ball
         balls += ball
@@ -118,10 +122,10 @@ internal class PhysicsWorld {
 
     fun spawnCrate(x: Float, y: Float) {
         val half = 27f
-        val a = PhysicsParticle(x - half, y - half, 6f, weight = 0.72f)
-        val b = PhysicsParticle(x + half, y - half, 6f, weight = 0.72f)
-        val c = PhysicsParticle(x + half, y + half, 6f, weight = 0.72f)
-        val d = PhysicsParticle(x - half, y + half, 6f, weight = 0.72f)
+        val a = PhysicsParticle(x - half, y - half, 6f, weight = 0.82f, restitution = 0.08f, horizontalRetention = 0.86f)
+        val b = PhysicsParticle(x + half, y - half, 6f, weight = 0.82f, restitution = 0.08f, horizontalRetention = 0.86f)
+        val c = PhysicsParticle(x + half, y + half, 6f, weight = 0.82f, restitution = 0.08f, horizontalRetention = 0.86f)
+        val d = PhysicsParticle(x - half, y + half, 6f, weight = 0.82f, restitution = 0.08f, horizontalRetention = 0.86f)
         val corners = listOf(a, b, c, d)
         particles.addAll(corners)
 
@@ -294,8 +298,8 @@ internal class PhysicsWorld {
                 val impactY = particle.y - particle.oldY
                 val velocityX = particle.x - particle.oldX
                 particle.y = groundY - particle.radius
-                particle.oldY = particle.y + max(0f, impactY) * 0.16f
-                particle.oldX = particle.x - velocityX * 0.86f
+                particle.oldY = particle.y + max(0f, impactY) * particle.restitution
+                particle.oldX = particle.x - velocityX * particle.horizontalRetention
             }
 
             for (platform in platforms) {
@@ -308,8 +312,8 @@ internal class PhysicsWorld {
                     val impactY = particle.y - particle.oldY
                     val velocityX = particle.x - particle.oldX
                     particle.y = platform.y - particle.radius
-                    particle.oldY = particle.y + max(0f, impactY) * 0.14f
-                    particle.oldX = particle.x - velocityX * 0.90f
+                    particle.oldY = particle.y + max(0f, impactY) * particle.restitution
+                    particle.oldX = particle.x - velocityX * particle.horizontalRetention
                 }
             }
         }

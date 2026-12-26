@@ -31,6 +31,7 @@ internal data class Platform(val left: Float, val right: Float, val y: Float)
 internal class PhysicsWorld {
     private val particles = mutableListOf<PhysicsParticle>()
     private val constraints = mutableListOf<DistanceConstraint>()
+
     val ragdolls = mutableListOf<Ragdoll>()
     val crates = mutableListOf<BoxBody>()
     val balls = mutableListOf<PhysicsParticle>()
@@ -38,17 +39,28 @@ internal class PhysicsWorld {
 
     private var groundY = 700f
     private var worldWidth = 1200f
+    private var accumulator = 0f
+
     private val gravity = 1450f
+    private val fixedStep = 1f / 60f
+    private val solverIterations = 12
+
+    val objectCount: Int
+        get() = ragdolls.size + crates.size + balls.size + platforms.size
 
     fun setBounds(width: Float, floorY: Float) {
         worldWidth = max(1f, width)
-        groundY = floorY
+        groundY = max(1f, floorY)
     }
 
     fun spawnRagdoll(cx: Float, cy: Float) {
         val scale = 1f
-        fun p(dx: Float, dy: Float, r: Float): PhysicsParticle {
-            val item = PhysicsParticle(cx + dx * scale, cy + dy * scale, r * scale)
+        fun p(dx: Float, dy: Float, radius: Float): PhysicsParticle {
+            val item = PhysicsParticle(
+                (cx + dx * scale).coerceIn(radius, max(radius, worldWidth - radius)),
+                cy + dy * scale,
+                radius * scale
+            )
             particles += item
             return item
         }
@@ -75,42 +87,84 @@ internal class PhysicsWorld {
         )
 
         for ((a, b) in bones) {
-            constraints += DistanceConstraint(a, b, distance(a, b), 0.94f)
+            constraints += DistanceConstraint(a, b, distance(a, b), 0.96f)
         }
-        // Keep the torso and hips from folding too sharply.
-        constraints += DistanceConstraint(leftElbow, rightElbow, distance(leftElbow, rightElbow), 0.45f)
-        constraints += DistanceConstraint(leftKnee, rightKnee, distance(leftKnee, rightKnee), 0.45f)
+
+        // Soft cross-braces keep the shoulders and hips from collapsing.
+        constraints += DistanceConstraint(leftElbow, rightElbow, distance(leftElbow, rightElbow), 0.48f)
+        constraints += DistanceConstraint(leftKnee, rightKnee, distance(leftKnee, rightKnee), 0.48f)
+        constraints += DistanceConstraint(leftHand, rightHand, distance(leftHand, rightHand), 0.12f)
 
         ragdolls += Ragdoll(
-            listOf(head, chest, pelvis, leftElbow, leftHand, rightElbow, rightHand,
-                leftKnee, leftFoot, rightKnee, rightFoot),
+            listOf(
+                head, chest, pelvis, leftElbow, leftHand, rightElbow, rightHand,
+                leftKnee, leftFoot, rightKnee, rightFoot
+            ),
             bones
         )
     }
 
     fun spawnBall(x: Float, y: Float) {
-        val ball = PhysicsParticle(x, y, 22f)
+        val radius = 22f
+        val ball = PhysicsParticle(
+            x.coerceIn(radius, max(radius, worldWidth - radius)),
+            y,
+            radius,
+            weight = 1.65f
+        )
         particles += ball
         balls += ball
     }
 
     fun spawnCrate(x: Float, y: Float) {
         val half = 27f
-        val a = PhysicsParticle(x - half, y - half, 5f)
-        val b = PhysicsParticle(x + half, y - half, 5f)
-        val c = PhysicsParticle(x + half, y + half, 5f)
-        val d = PhysicsParticle(x - half, y + half, 5f)
+        val a = PhysicsParticle(x - half, y - half, 6f, weight = 0.72f)
+        val b = PhysicsParticle(x + half, y - half, 6f, weight = 0.72f)
+        val c = PhysicsParticle(x + half, y + half, 6f, weight = 0.72f)
+        val d = PhysicsParticle(x - half, y + half, 6f, weight = 0.72f)
         val corners = listOf(a, b, c, d)
         particles.addAll(corners)
+
+        // Four edges plus both diagonals preserve the box shape while it tumbles.
         val pairs = listOf(a to b, b to c, c to d, d to a, a to c, b to d)
         for ((first, second) in pairs) {
-            constraints += DistanceConstraint(first, second, distance(first, second), 0.98f)
+            constraints += DistanceConstraint(first, second, distance(first, second), 0.99f)
         }
         crates += BoxBody(corners)
     }
 
     fun spawnPlatform(x: Float, y: Float) {
-        platforms += Platform(x - 100f, x + 100f, y)
+        val halfWidth = 104f
+        val left = (x - halfWidth).coerceAtLeast(0f)
+        val right = (x + halfWidth).coerceAtMost(worldWidth)
+        if (right - left >= 24f) platforms += Platform(left, right, y)
+    }
+
+    fun removeParticle(particle: PhysicsParticle): Boolean {
+        val ragdoll = ragdolls.firstOrNull { particle in it.points }
+        if (ragdoll != null) {
+            val members = ragdoll.points.toSet()
+            particles.removeAll(members)
+            constraints.removeAll { it.a in members || it.b in members }
+            ragdolls.remove(ragdoll)
+            return true
+        }
+
+        val crate = crates.firstOrNull { particle in it.points }
+        if (crate != null) {
+            val members = crate.points.toSet()
+            particles.removeAll(members)
+            constraints.removeAll { it.a in members || it.b in members }
+            crates.remove(crate)
+            return true
+        }
+
+        if (balls.remove(particle)) {
+            particles.remove(particle)
+            constraints.removeAll { it.a === particle || it.b === particle }
+            return true
+        }
+        return false
     }
 
     fun clear() {
@@ -120,38 +174,61 @@ internal class PhysicsWorld {
         crates.clear()
         balls.clear()
         platforms.clear()
+        accumulator = 0f
     }
 
     fun nearestParticle(x: Float, y: Float, maxDistance: Float): PhysicsParticle? {
         var best: PhysicsParticle? = null
-        var bestDistance = maxDistance
+        var bestDistanceSquared = maxDistance * maxDistance
         for (particle in particles) {
-            val d = sqrt((particle.x - x) * (particle.x - x) + (particle.y - y) * (particle.y - y))
-            if (d < bestDistance) {
+            val dx = particle.x - x
+            val dy = particle.y - y
+            val distanceSquared = dx * dx + dy * dy
+            if (distanceSquared < bestDistanceSquared) {
                 best = particle
-                bestDistance = d
+                bestDistanceSquared = distanceSquared
             }
         }
         return best
     }
 
-    fun step(deltaSeconds: Float) {
-        val dt = deltaSeconds.coerceIn(0.001f, 0.033f)
+    fun step(deltaSeconds: Float, timeScale: Float = 1f) {
+        val elapsed = deltaSeconds.coerceIn(0f, 0.05f) * timeScale.coerceIn(0.05f, 2f)
+        accumulator = (accumulator + elapsed).coerceAtMost(0.12f)
+
+        var steps = 0
+        while (accumulator >= fixedStep && steps < 5) {
+            simulate(fixedStep)
+            accumulator -= fixedStep
+            steps++
+        }
+    }
+
+    private fun simulate(dt: Float) {
         val gravityStep = gravity * dt * dt
 
         for (particle in particles) {
-            val vx = (particle.x - particle.oldX) * 0.992f
-            val vy = (particle.y - particle.oldY) * 0.992f
+            val velocityX = (particle.x - particle.oldX) * 0.997f
+            val velocityY = (particle.y - particle.oldY) * 0.997f
             particle.oldX = particle.x
             particle.oldY = particle.y
-            particle.x += vx
-            particle.y += vy + gravityStep
-            particle.x = particle.x.coerceIn(particle.radius, worldWidth - particle.radius)
+            particle.x += velocityX
+            particle.y += velocityY + gravityStep
+
+            val minX = particle.radius
+            val maxX = max(minX, worldWidth - particle.radius)
+            if (particle.x < minX) {
+                particle.x = minX
+                particle.oldX = particle.x + velocityX * 0.12f
+            } else if (particle.x > maxX) {
+                particle.x = maxX
+                particle.oldX = particle.x + velocityX * 0.12f
+            }
         }
 
-        repeat(9) {
+        repeat(solverIterations) {
             for (joint in constraints) solve(joint)
-            collideGroups()
+            solveBodyCollisions()
             resolveFloorAndPlatforms()
         }
     }
@@ -162,6 +239,8 @@ internal class PhysicsWorld {
         val length = sqrt(dx * dx + dy * dy).coerceAtLeast(0.001f)
         val difference = (length - joint.length) / length * joint.stiffness
         val totalWeight = joint.a.weight + joint.b.weight
+        if (totalWeight <= 0f) return
+
         val moveA = joint.a.weight / totalWeight
         val moveB = joint.b.weight / totalWeight
         joint.a.x += dx * difference * moveA
@@ -170,26 +249,37 @@ internal class PhysicsWorld {
         joint.b.y -= dy * difference * moveB
     }
 
-    private fun collideGroups() {
-        val ragdollPoints = ragdolls.flatMap { it.points }
-        val propPoints = balls + crates.flatMap { it.points }
-        for (bodyPoint in ragdollPoints) {
-            for (propPoint in propPoints) separate(bodyPoint, propPoint)
-        }
-        for (i in balls.indices) {
-            for (j in i + 1 until balls.size) separate(balls[i], balls[j])
+    private fun solveBodyCollisions() {
+        // Each list represents one rigid-ish object. Parts of one ragdoll do not
+        // collide with each other, avoiding the jitter caused by self-collision.
+        val bodies = ArrayList<List<PhysicsParticle>>(ragdolls.size + crates.size + balls.size)
+        ragdolls.forEach { bodies += it.points }
+        crates.forEach { bodies += it.points }
+        balls.forEach { bodies += listOf(it) }
+
+        for (i in bodies.indices) {
+            for (j in i + 1 until bodies.size) {
+                val first = bodies[i]
+                val second = bodies[j]
+                for (a in first) {
+                    for (b in second) separate(a, b)
+                }
+            }
         }
     }
 
     private fun separate(a: PhysicsParticle, b: PhysicsParticle) {
         val dx = b.x - a.x
         val dy = b.y - a.y
-        val minimum = (a.radius + b.radius) * 0.82f
-        val lengthSquared = dx * dx + dy * dy
-        if (lengthSquared < 0.0001f || lengthSquared >= minimum * minimum) return
-        val length = sqrt(lengthSquared)
-        val overlap = (minimum - length) / length
+        val minimum = (a.radius + b.radius) * 0.86f
+        val distanceSquared = dx * dx + dy * dy
+        if (distanceSquared < 0.0001f || distanceSquared >= minimum * minimum) return
+
+        val distance = sqrt(distanceSquared)
+        val overlap = (minimum - distance) / distance
         val totalWeight = a.weight + b.weight
+        if (totalWeight <= 0f) return
+
         val moveA = a.weight / totalWeight
         val moveB = b.weight / totalWeight
         a.x -= dx * overlap * moveA
@@ -201,18 +291,25 @@ internal class PhysicsWorld {
     private fun resolveFloorAndPlatforms() {
         for (particle in particles) {
             if (particle.y + particle.radius > groundY) {
-                val impact = particle.y - particle.oldY
+                val impactY = particle.y - particle.oldY
+                val velocityX = particle.x - particle.oldX
                 particle.y = groundY - particle.radius
-                particle.oldY = particle.y + max(0f, impact) * 0.22f
+                particle.oldY = particle.y + max(0f, impactY) * 0.16f
+                particle.oldX = particle.x - velocityX * 0.86f
             }
+
             for (platform in platforms) {
-                if (particle.x in platform.left..platform.right &&
-                    particle.y + particle.radius > platform.y &&
-                    particle.y - particle.radius < platform.y + 16f
+                val wasAbove = particle.oldY + particle.radius <= platform.y + 3f
+                val overlapsPlatform = particle.x + particle.radius * 0.45f >= platform.left &&
+                    particle.x - particle.radius * 0.45f <= platform.right
+                if (wasAbove && overlapsPlatform &&
+                    particle.y + particle.radius > platform.y
                 ) {
-                    val impact = particle.y - particle.oldY
+                    val impactY = particle.y - particle.oldY
+                    val velocityX = particle.x - particle.oldX
                     particle.y = platform.y - particle.radius
-                    particle.oldY = particle.y + max(0f, impact) * 0.18f
+                    particle.oldY = particle.y + max(0f, impactY) * 0.14f
+                    particle.oldX = particle.x - velocityX * 0.90f
                 }
             }
         }

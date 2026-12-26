@@ -49,7 +49,8 @@ internal class GameView(context: Context) : View(context) {
         val buttonHeight = dp(42f)
         val top = dp(12f)
         var left = dp(12f)
-        val widths = listOf(112f, 72f, 66f, 98f, 66f).map { dp(it) }
+        val available = (w.toFloat() - dp(24f) - gap * 4f).coerceAtLeast(dp(220f))
+        val widths = listOf(0.27f, 0.16f, 0.15f, 0.24f, 0.18f).map { available * it }
         val actions = listOf<() -> Unit>(
             { world.spawnRagdoll(width * 0.52f, height * 0.48f) },
             { world.spawnCrate(width * 0.70f, height * 0.48f) },
@@ -165,19 +166,50 @@ internal class GameView(context: Context) : View(context) {
 
     private fun drawRagdolls(canvas: Canvas) {
         for (ragdoll in world.ragdolls) {
-            paint.color = lineColor
-            paint.strokeWidth = dp(12f)
+            // Rounded, shaded body segments create a more readable mannequin silhouette.
             paint.strokeCap = Paint.Cap.ROUND
-            for ((a, b) in ragdoll.bones) {
+            paint.style = Paint.Style.STROKE
+            val widths = listOf(11f, 19f, 10f, 8f, 10f, 8f, 13f, 11f, 13f, 11f)
+            for ((index, pair) in ragdoll.bones.withIndex()) {
+                val (a, b) = pair
+                val width = dp(widths[index.coerceAtMost(widths.lastIndex)])
+                paint.color = Color.rgb(35, 42, 51)
+                paint.strokeWidth = width + dp(3f)
                 canvas.drawLine(a.x, a.y, b.x, b.y, paint)
+                paint.color = when (index) {
+                    0, 1 -> Color.rgb(176, 190, 202)
+                    in 2..5 -> Color.rgb(205, 213, 221)
+                    else -> Color.rgb(157, 172, 187)
+                }
+                paint.strokeWidth = width
+                canvas.drawLine(a.x, a.y, b.x, b.y, paint)
+                paint.color = Color.rgb(230, 235, 240)
+                paint.strokeWidth = max(dp(2f), width * 0.22f)
+                canvas.drawLine(a.x - dp(1f), a.y - dp(1f), b.x - dp(1f), b.y - dp(1f), paint)
             }
-            paint.color = bodyColor
-            for (point in ragdoll.points) {
+            paint.style = Paint.Style.FILL
+            for (point in ragdoll.points.drop(1)) {
+                paint.color = Color.rgb(45, 54, 65)
+                canvas.drawCircle(point.x, point.y, point.radius + dp(2f), paint)
+                paint.color = Color.rgb(190, 202, 214)
                 canvas.drawCircle(point.x, point.y, point.radius, paint)
+                paint.color = Color.rgb(224, 231, 238)
+                canvas.drawCircle(point.x - dp(2f), point.y - dp(2f), point.radius * 0.32f, paint)
             }
             val head = ragdoll.points.first()
-            paint.color = Color.rgb(176, 190, 202)
-            canvas.drawCircle(head.x - dp(4f), head.y - dp(5f), dp(3f), paint)
+            paint.color = Color.rgb(39, 47, 57)
+            canvas.drawCircle(head.x, head.y, head.radius + dp(2f), paint)
+            paint.color = Color.rgb(215, 223, 231)
+            canvas.drawCircle(head.x, head.y, head.radius, paint)
+            paint.color = Color.rgb(242, 246, 249)
+            canvas.drawCircle(head.x - dp(4f), head.y - dp(5f), dp(4f), paint)
+            paint.color = Color.rgb(63, 74, 86)
+            canvas.drawCircle(head.x + dp(5f), head.y - dp(1f), dp(2f), paint)
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.rgb(128, 144, 160)
+            paint.strokeWidth = dp(1.5f)
+            canvas.drawCircle(head.x, head.y, head.radius, paint)
+            paint.style = Paint.Style.FILL
         }
     }
 

@@ -328,7 +328,8 @@ internal class GameView(context: Context) : View(context) {
             "sans-serif", android.graphics.Typeface.NORMAL
         )
         val status = buildString {
-            append("\${world.objectCount} OBJECTS")
+            append(world.objectCount.toString())
+            append(" OBJECTS")
             if (paused) append("  •  PAUSED")
             if (slowMotion) append("  •  0.35X")
             append("  •  DRAG TO MOVE / THROW")
